@@ -577,7 +577,26 @@ static uint32_t slot_of(int reg) {
 
 /* ---- instruction groups ---- */
 
+/* A12Z fork: FRINT32Z/X and FRINT64Z/X (FEAT_FRINTTS, Armv8.5) do not exist
+   on the A12Z host, and copied instructions run on the host as they are, so
+   rewrite them to the Armv8.0 FRINTZ/FRINTI forms. The only semantic loss is
+   the clamp to the 32/64-bit integer range: a value already too large to
+   convert stays large instead of saturating. The guest ID registers no
+   longer advertise FRINTTS (sysreg.c), so hwcap-gated code should not pick
+   these at all; this covers code that emits them unconditionally, where an
+   almost-right rounding beats a host SIGILL. Encodings verified against
+   clang -march=armv8.5-a output (frint32z s0,s1 = 1e284020, frintz s0,s1 =
+   1e25c020, frint32z v0.4s,v1.4s = 4e21e820, frintz v0.4s,v1.4s = 4ea19820). */
+static uint32_t frintts_rewrite(uint32_t insn) {
+    if ((insn & 0xffbe7000u) == 0x1e284000u) /* scalar FRINT32/64Z/X */
+        return (insn & 0xffc003ffu) | ((insn & 0x8000u) ? 0x0027c000u : 0x0025c000u);
+    if ((insn & 0x9fbfe000u) == 0x0e21e000u) /* vector FRINT32/64Z/X */
+        return (insn & 0xffc003ffu) | 0x00a19800u;
+    return insn;
+}
+
 static void translate_copy(Emit *e, uint32_t insn) {
+    insn = frintts_rewrite(insn);
     uint32_t fields = hv_gpr_fields(insn);
     if (!fields) {
         put(e, insn);
@@ -1127,7 +1146,7 @@ static void translate_mem(Emit *e, uint32_t insn, uint64_t pc) {
     if (rt_stolen && !plain_load && !(rmw && rs_stolen && rt == rs)) put(e, LDR_X(rt, 28, slot_of(op.rt)));
     if (rt2_stolen && rt2 != rt && !plain_load) put(e, LDR_X(rt2, 28, slot_of(op.rt2)));
 
-    uint32_t out;
+    uint32_t out, extend = 0; /* extend: A12Z LDAPURS* sign-extension after out */
     switch (op.kind) {
     case HV_MEM_PAIR: {
         uint32_t opc = op.vec ? op.size - 2u : (op.sign ? 1u : op.size == 3 ? 2u : 0u);
@@ -1160,11 +1179,25 @@ static void translate_mem(Emit *e, uint32_t insn, uint64_t pc) {
         break;
     default: /* ORDERED, CAS, ATOMIC: same instruction on the host address */
         out = (insn & ~(0x1fu << 5) & ~0x1fu) | A << 5 | rt;
-        if ((insn & 0x3f200c00) == 0x19000000) out &= ~(0x1ffu << 12); /* LDAPUR/STLUR: drop imm9 */
+        if ((insn & 0x3f200c00) == 0x19000000) {
+            /* A12Z fork: LDAPUR/STLUR (FEAT_LRCPC2, Armv8.4) do not exist on
+               the A12Z host. Strengthen RCpc to the Armv8.3 RCsc forms the
+               host has: STLUR -> STLR, LDAPUR -> LDAR (A already holds the
+               host address including imm9, so the offset is dropped), and
+               sign-extend afterwards for the LDAPURS* forms. Stronger
+               ordering than the guest asked for is always safe. */
+            uint32_t opc = (insn >> 22) & 3, size = insn >> 30;
+            out = (size << 30) | (opc == 0 ? 0x089ffc00u : 0x08dffc00u) | A << 5 | rt;
+            if (opc == 2 && rt != 31) /* LDAPURSB/H/W: sign-extend to 64 bits */
+                extend = (size == 0 ? 0x93401c00u : size == 1 ? 0x93403c00u : 0x93407c00u) | rt << 5 | rt;
+            else if (opc == 3 && rt != 31) /* LDAPURSB/H (32-bit result) */
+                extend = (size == 0 ? 0x13001c00u : 0x13003c00u) | rt << 5 | rt;
+        }
         if (rmw) out = (out & ~(0x1fu << 16)) | rs << 16;
         break;
     }
     put(e, out);
+    if (extend) put(e, extend);
 
     if (rmw) {
         if (rs_stolen && op.kind == HV_MEM_CAS) put(e, STR_X(rs, 28, slot_of(op.rs)));
@@ -1719,7 +1752,12 @@ static int translate_one(Emit *e, uint32_t insn, uint64_t pc) {
             else put_branch_exit(e, pc + 4, 0);
             return 1;
         }
-        put(e, insn); /* DSB, DMB, SB */
+        /* A12Z fork: SB (FEAT_SB, Armv8.5, op2=7) is UNDEFINED on the A12Z
+           host, not a NOP, so strengthen it to DSB SY. DSB nXS (FEAT_XS,
+           op2=1) likewise becomes the plain DSB with the same CRm. */
+        if (op2 == 7) put(e, 0xd5033f9fu); /* dsb sy */
+        else if (op2 == 1) put(e, (insn & ~(7u << 5)) | (4u << 5)); /* dsb nXS -> dsb */
+        else put(e, insn); /* DSB, DMB */
         return 0;
     }
     case HV_INSN_WAIT:

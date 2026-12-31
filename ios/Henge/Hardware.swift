@@ -52,16 +52,21 @@ enum Device {
         return nil
     }
 
-    /// The virtual CPU offers Armv8.5 instructions (core/sysreg.c), and macOS uses them. They run as
-    /// they are, so the chip needs them too: A14, M1 and later, which is iPhone13,x and iPad13,x up.
+    /// Upstream needs A14/M1 or later (iPhone13,x / iPad13,x up): the virtual CPU offered
+    /// Armv8.5 instructions and macOS ran them as they were on the host chip. This fork
+    /// (A12Z adaptation) lowers the guest ID registers to what an A12Z (Armv8.3) has and
+    /// rewrites the instructions macOS may still emit unconditionally (SB, LDAPUR/STLUR,
+    /// FRINT32/64) in core/translate.c, so iPad8,x (A12X/A12Z iPad Pro) is allowed too.
+    /// Other pre-A14 models stay blocked: they were not adapted or tested for.
     static let chipTooOld: Bool = {
         let model = HengeLog.deviceModel
         guard model.hasPrefix("iPhone") || model.hasPrefix("iPad"),
               let major = Int(model.drop { !$0.isNumber }.prefix { $0.isNumber }) else { return false }
+        if model.hasPrefix("iPad") && major == 8 { return false } /* A12X/A12Z: this fork */
         return major < 13
     }()
 
-    static let chipTooOldText = "macOS won't run on this \(name). Henge needs an A14 or M1 chip or newer."
+    static let chipTooOldText = "macOS won't run on this \(name). Henge needs an A14 or M1 chip or newer (or an A12X/A12Z iPad Pro with this fork)."
 
     /// What this device is called and the chip it has, for a Mac that reports its host
     /// (MacSettingsView → About This Mac). The table and the icon-snapping live in

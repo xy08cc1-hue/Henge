@@ -13,11 +13,20 @@
 /* System registers are named by op0:op1:CRn:CRm:op2, which is bits 20..5 of MRS/MSR. */
 #define R(op0, op1, crn, crm, op2) ((op0) << 14 | (op1) << 11 | (crn) << 7 | (crm) << 3 | (op2))
 
-/* ID registers: only features the translator handles. Host features are a
-   superset (Apple M1 and later), so copied instructions always exist. */
+/* ID registers: only features the translator handles. Upstream assumed host
+   features are a superset (Apple M1 and later), so copied instructions always
+   exist. This fork targets the A12Z (Armv8.3, iPad Pro 2020): the ID values
+   below are lowered to what that chip actually has, so macOS's hwcap checks
+   steer it away from instructions the host would fault on. Cleared versus
+   upstream: SHA512 (ISAR0.SHA2 2->1), SHA3, DotProd, FHM, FlagM (ISAR0),
+   LRCPC2 (ISAR1.LRCPC 2->1: plain RCpc remains, A12 has it), FRINTTS, SB.
+   Kept, all present on A12Z: AES/PMULL, SHA1, SHA256, CRC32, LSE, RDM,
+   FP16, DPB, PAuth (no-op in the translator), JSCVT, FCMA, PACGA.
+   Instructions macOS may still emit without checking (SB, LDAPUR/STLUR,
+   FRINT32/64) are rewritten in translate.c instead of copied. */
 #define ID_AA64PFR0  0x1100000001110011ull /* EL0/EL1 AArch64, FP+AdvSIMD with FP16, GICv3 sysregs, CSV2, CSV3 */
-#define ID_AA64ISAR0 0x0011100110212120ull /* AES+PMULL, SHA1, SHA2/512, CRC32, LSE, RDM, SHA3, DotProd, FHM, FlagM */
-#define ID_AA64ISAR1 0x0000001110211011ull /* DPB, PAuth (no-op), JSCVT, FCMA, LRCPC2, PACGA, FRINTTS, SB */
+#define ID_AA64ISAR0 0x0000000010211120ull /* AES+PMULL, SHA1, SHA256, CRC32, LSE, RDM (A12Z: no SHA512/SHA3/DotProd/FHM/FlagM) */
+#define ID_AA64ISAR1 0x0000000010111011ull /* DPB, PAuth (no-op), JSCVT, FCMA, LRCPC, PACGA (A12Z: no LRCPC2/FRINTTS/SB) */
 #define ID_AA64MMFR0 0x0000000000100025ull /* 48-bit PA, 16-bit ASID, 4K/16K/64K granules */
 #define ID_AA64MMFR1 0x0000000000111000ull /* HPDS, LOR, PAN */
 #define ID_AA64DFR0  0x0000000000000006ull /* Armv8 debug, no PMU */

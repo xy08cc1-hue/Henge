@@ -99,10 +99,14 @@ enum HengeLog {
     private static func replayPreviousNativeLog() {
         guard let data = try? Data(contentsOf: previousNativeLogURL),
               !data.isEmpty,
-              let text = String(data: data.suffix(8 * 1024), encoding: .utf8)
+              let text = String(data: data.suffix(512 * 1024), encoding: .utf8)
         else { return }
 
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: true).suffix(40)
+        // The crash dump in host/vm.c ends with pages of all-zero words; those
+        // lines used to crowd out the signal/pc/guest-pc lines above them.
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: true)
+            .filter { line in line.contains { $0 != "0" && $0 != " " } }
+            .suffix(300)
         guard !lines.isEmpty else { return }
         log("prev", "---- last \(lines.count) lines from the previous run "
                   + "(the one that may have crashed) ----")

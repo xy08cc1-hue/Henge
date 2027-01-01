@@ -4,13 +4,13 @@ workflows:
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment:
-      xcode: 27.2
+      xcode: 26.6
     scripts:
       - name: Stub missing SDK headers
         script: |
           set -euxo pipefail
           SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
-          ls /Applications/Xcode-27.2.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/
+          ls $(dirname $(dirname $SDK))/
           HDR="$SDK/System/Library/Frameworks/Foundation.framework/Headers/NSURLHandle.h"
           if [ ! -f "$HDR" ]; then
             echo "Stubbing $HDR"
@@ -24,15 +24,17 @@ workflows:
             printf '#pragma once\n#import <CoreGraphics/CoreGraphics.h>\ntypedef CGPoint NSPoint;\ntypedef CGSize NSSize;\ntypedef CGRect NSRect;\n#define NSZeroPoint CGPointZero\n#define NSZeroSize CGSizeZero\n#define NSZeroRect CGRectZero\n' | sudo tee "$GEO" >/dev/null
           fi
           CSSM="$SDK/System/Library/Frameworks/Security.framework/Headers/cssmtype.h"
+          if [ ! -f "$CSSM" ]; then
           sudo mkdir -p "$(dirname "$CSSM")"
           printf '#pragma once\n#include <stdint.h>\ntypedef uint32_t uint32;\ntypedef struct { uint32_t Length; unsigned char *Data; } CSSM_DATA;\ntypedef CSSM_DATA *CSSM_DATA_PTR;\ntypedef uint32_t CSSM_CERT_TYPE;\ntypedef uint32_t CSSM_CERT_ENCODING;\ntypedef struct CSSM_X509_NAME CSSM_X509_NAME;\ntypedef void *CSSM_CL_HANDLE;\ntypedef struct CSSM_X509_ALGORITHM_IDENTIFIER CSSM_X509_ALGORITHM_IDENTIFIER;\ntypedef uint32_t CSSM_KEYUSE;\ntypedef uint32_t CSSM_ALGORITHMS;\ntypedef uint32_t CSSM_KEYATTR_FLAGS;\ntypedef uint32_t CSSM_KEYBLOB_TYPE;\ntypedef uint32_t CSSM_ACL_AUTHORIZATION_TAG;\ntypedef uint32_t CSSM_TP_ACTION;\ntypedef struct { char Year[4]; char Month[2]; char Day[2]; } CSSM_DATE;\ntypedef struct CSSM_KEY CSSM_KEY;\ntypedef void *CSSM_CSP_HANDLE;\ntypedef void *CSSM_TP_HANDLE;\ntypedef struct CSSM_ACCESS_CREDENTIALS CSSM_ACCESS_CREDENTIALS;\ntypedef struct CSSM_OID CSSM_OID;\ntypedef struct CSSM_TP_APPLE_EVIDENCE_INFO CSSM_TP_APPLE_EVIDENCE_INFO;\ntypedef void *CSSM_TP_VERIFY_CONTEXT_RESULT_PTR;\ntypedef void *CSSM_CC_HANDLE;\n' | sudo tee "$CSSM" >/dev/null
+          fi
           for h in x509defs.h cssmconfig.h cssm.h cssmapple.h oidscert.h oidsalg.h certextensions.h SecAccess.h SecACL.h SecIdentitySearch.h SecKeychain.h SecKeychainItem.h SecKeychainSearch.h SecPolicySearch.h SecTrustSettings.h SecTrustedApplication.h Authorization.h AuthorizationDB.h AuthorizationTags.h CipherSuite.h SecureTransport.h AuthSession.h cssmaci.h cssmerr.h cssmkey.h cssmapi.h cssmcspi.h cssmdli.h cssmspi.h cssmtpi.h cssmclapi.h cssmcli.h cssmcsp.h cssmdl.h cssmtp.h cssmacl.h cssmkr.h cssmpriv.h cssmkrapi.h cssmkrspi.h cssmcl.h cssmdlapi.h emmspi.h emmtype.h emmerr.h mds.h mdsapi.h mdsdl.h mds_schema.h oidsattr.h oidsx509.h oidscrl.h oidsbase.h SecCertificateOIDs.h SecImportExport.h SecKeychainAPI.h SecBase.h SecItem.h SecStaticCode.h SecCode.h SecRequirement.h SecTask.h SecCodeHost.h CMSDecoder.h CMSEncoder.h SMIME.h SecTransform.h SecDigestTransform.h SecEncryptTransform.h SecSignVerifyTransform.h SecCustomTransform.h SecDecodeTransform.h SecEncodeTransform.h SecReadTransform.h SecWriteTransform.h oids.h; do
             f="$SDK/System/Library/Frameworks/Security.framework/Headers/$h"
             if [ ! -f "$f" ]; then echo "Stubbing $f"; sudo mkdir -p "$(dirname "$f")"; printf '#pragma once\n' | sudo tee "$f" >/dev/null; fi
           done
           echo "SDK=$SDK"; ls "$SDK/usr/include/objc" 2>/dev/null || echo "no objc dir in SDK"
-          find /Applications/Xcode-27.2.app -name NSObjCRuntime.h 2>/dev/null | head -20
-          for base in "$SDK/usr/include/objc" /Applications/Xcode-27.2.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/include/objc /Applications/Xcode-27.2.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk/usr/include/objc; do
+          find $(xcode-select -p)/Platforms -name NSObjCRuntime.h 2>/dev/null | head -20
+          for base in "$SDK/usr/include/objc" $(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/include/objc $(dirname $(dirname $SDK))/iPhoneOS.sdk/usr/include/objc; do
             for h in NSObjCRuntime.h objc.h runtime.h message.h; do
               f="$base/$h"
               if [ ! -f "$f" ]; then echo "Stubbing $f"; sudo mkdir -p "$(dirname "$f")" || true; printf '#pragma once\n' | sudo tee "$f" >/dev/null || true; fi
@@ -40,7 +42,7 @@ workflows:
           done
           ls -l "$SDK/usr/include/objc" 2>/dev/null || true
           ls -l "$HDR"
-          for d in /Applications/Xcode-27.2.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS*.sdk; do
+          for d in $(dirname $(dirname $SDK))/iPhoneOS*.sdk; do
             echo "Syncing stubs into $d"
             sudo cp -R "$SDK/System/Library/Frameworks/Foundation.framework/Headers/NSURLHandle.h" "$d/System/Library/Frameworks/Foundation.framework/Headers/" 2>/dev/null || true
             sudo cp -R "$SDK/System/Library/Frameworks/Foundation.framework/Headers/NSGeometry.h" "$d/System/Library/Frameworks/Foundation.framework/Headers/" 2>/dev/null || true

@@ -55,6 +55,10 @@ jobs:
             sudo mkdir -p "$(dirname "$CSSM")"
             printf '#pragma once\n' | sudo tee "$CSSM" >/dev/null
           fi
+          for h in x509defs.h cssmapple.h oidscert.h oidsalg.h certextensions.h; do
+            f="$SDK/System/Library/Frameworks/Security.framework/Headers/$h"
+            if [ ! -f "$f" ]; then echo "Stubbing $f"; sudo mkdir -p "$(dirname "$f")"; printf '#pragma once\n' | sudo tee "$f" >/dev/null; fi
+          done
           ls -l "$HDR"
       - name: Check out Henge (this fork)
         uses: actions/checkout@v4

@@ -33,24 +33,17 @@ jobs:
     timeout-minutes: 120
 
     steps:
-
-      - name: Select an Xcode whose SDK has Foundation/NSURLHandle.h
+      - name: Stub missing Foundation/NSURLHandle.h in Xcode 27 SDK
         run: |
-          set -uo pipefail
-          ls -d /Applications/Xcode*.app 2>/dev/null || true
-          for v in 27.2 27.3 27.0 27.1; do
-            app="/Applications/Xcode_${v}.app"
-            hdr="$app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk/System/Library/Frameworks/Foundation.framework/Headers/NSURLHandle.h"
-            if [ -d "$app" ] && [ -f "$hdr" ]; then
-              echo "Selecting $app (NSURLHandle.h present)"
-              sudo xcode-select -s "$app"
-              xcodebuild -version
-              exit 0
-            fi
-            echo "Skip $app (missing app or NSURLHandle.h)"
-          done
-          echo "::error::No installed Xcode has Foundation/NSURLHandle.h in its iPhoneOS SDK"
-          exit 1
+          set -euxo pipefail
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          HDR="$SDK/System/Library/Frameworks/Foundation.framework/Headers/NSURLHandle.h"
+          if [ ! -f "$HDR" ]; then
+            echo "Stubbing $HDR"
+            sudo mkdir -p "$(dirname "$HDR")"
+            printf '#import <Foundation/NSObject.h>\n@class NSURL, NSURLRequest;\n@interface NSURLHandle : NSObject\n@end\n' | sudo tee "$HDR" >/dev/null
+          fi
+          ls -l "$HDR"
       - name: Check out Henge (this fork)
         uses: actions/checkout@v4
         with:

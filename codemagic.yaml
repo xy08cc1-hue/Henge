@@ -29,10 +29,15 @@ workflows:
             f="$SDK/System/Library/Frameworks/Security.framework/Headers/$h"
             if [ ! -f "$f" ]; then echo "Stubbing $f"; sudo mkdir -p "$(dirname "$f")"; printf '#pragma once\n' | sudo tee "$f" >/dev/null; fi
           done
-          for h in NSObjCRuntime.h objc.h runtime.h message.h; do
-            f="$SDK/usr/include/objc/$h"
-            if [ ! -f "$f" ]; then echo "Stubbing $f"; sudo mkdir -p "$(dirname "$f")"; printf '#pragma once\n' | sudo tee "$f" >/dev/null; fi
+          echo "SDK=$SDK"; ls "$SDK/usr/include/objc" 2>/dev/null || echo "no objc dir in SDK"
+          find /Applications/Xcode-27.2.app -name NSObjCRuntime.h 2>/dev/null | head -20
+          for base in "$SDK/usr/include/objc" /Applications/Xcode-27.2.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/include/objc /Applications/Xcode-27.2.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS.sdk/usr/include/objc; do
+            for h in NSObjCRuntime.h objc.h runtime.h message.h; do
+              f="$base/$h"
+              if [ ! -f "$f" ]; then echo "Stubbing $f"; sudo mkdir -p "$(dirname "$f")" || true; printf '#pragma once\n' | sudo tee "$f" >/dev/null || true; fi
+            done
           done
+          ls -l "$SDK/usr/include/objc" 2>/dev/null || true
           ls -l "$HDR"
       - name: Build Henge IPA
         script: |

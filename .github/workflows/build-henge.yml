@@ -49,6 +49,12 @@ jobs:
             sudo mkdir -p "$(dirname "$GEO")"
             printf '#pragma once\n#import <CoreGraphics/CoreGraphics.h>\ntypedef CGPoint NSPoint;\ntypedef CGSize NSSize;\ntypedef CGRect NSRect;\n#define NSZeroPoint CGPointZero\n#define NSZeroSize CGSizeZero\n#define NSZeroRect CGRectZero\n' | sudo tee "$GEO" >/dev/null
           fi
+          CSSM="$SDK/System/Library/Frameworks/Security.framework/Headers/cssmtype.h"
+          if [ ! -f "$CSSM" ]; then
+            echo "Stubbing $CSSM"
+            sudo mkdir -p "$(dirname "$CSSM")"
+            printf '#pragma once\n' | sudo tee "$CSSM" >/dev/null
+          fi
           ls -l "$HDR"
       - name: Check out Henge (this fork)
         uses: actions/checkout@v4

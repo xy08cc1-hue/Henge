@@ -55,6 +55,7 @@ targets:
           - "$(inherited)"
           - "@executable_path/Frameworks"
         HEADER_SEARCH_PATHS:
+          - "$(SDKROOT)/usr/include"
           - "$(SRCROOT)/../core"
           - "$(SRCROOT)/../host"
           - "$(SRCROOT)/../devices"

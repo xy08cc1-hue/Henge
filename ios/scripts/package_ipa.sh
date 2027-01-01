@@ -35,7 +35,8 @@ done
 STAGE="$(mktemp -d "$DD/stage.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/Payload"
-cp -R "$APP" "$STAGE/Payload/"
+chmod -R u+rwX "$APP" 2>/dev/null || true
+ditto "$APP" "$STAGE/Payload/Henge.app"
 ENT="$STAGE/entitlements.plist"
 # HENGE_ENTITLEMENTS picks another file, as for xcodebuild (Henge/Henge.personal.entitlements for a free team).
 cp "$IOS/${HENGE_ENTITLEMENTS:-Henge/Henge.entitlements}" "$ENT"

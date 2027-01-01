@@ -42,6 +42,12 @@ workflows:
           done
           ls -l "$SDK/usr/include/objc" 2>/dev/null || true
           ls -l "$HDR"
+          MACSDK="$(xcrun --sdk macosx --show-sdk-path)"
+          echo "MACSDK=$MACSDK"
+          ls "$MACSDK/usr/include/objc" || true
+          mkdir -p "$CM_BUILD_DIR/core/objc"
+          cp "$MACSDK"/usr/include/objc/*.h "$CM_BUILD_DIR/core/objc/" || true
+          ls -l "$CM_BUILD_DIR/core/objc"
           for d in $(dirname $(dirname $SDK))/iPhoneOS*.sdk; do
             echo "Syncing stubs into $d"
             sudo cp -R "$SDK/System/Library/Frameworks/Foundation.framework/Headers/NSURLHandle.h" "$d/System/Library/Frameworks/Foundation.framework/Headers/" 2>/dev/null || true

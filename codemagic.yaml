@@ -29,6 +29,10 @@ workflows:
             f="$SDK/System/Library/Frameworks/Security.framework/Headers/$h"
             if [ ! -f "$f" ]; then echo "Stubbing $f"; sudo mkdir -p "$(dirname "$f")"; printf '#pragma once\n' | sudo tee "$f" >/dev/null; fi
           done
+          for h in NSObjCRuntime.h objc.h runtime.h message.h; do
+            f="$SDK/usr/include/objc/$h"
+            if [ ! -f "$f" ]; then echo "Stubbing $f"; sudo mkdir -p "$(dirname "$f")"; printf '#pragma once\n' | sudo tee "$f" >/dev/null; fi
+          done
           ls -l "$HDR"
       - name: Build Henge IPA
         script: |

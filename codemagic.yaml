@@ -57,7 +57,7 @@ workflows:
           export BITRISE_SOURCE_DIR="$CM_BUILD_DIR"
           mkdir -p "$CM_BUILD_DIR/artifacts"
           export BITRISE_DEPLOY_DIR="$CM_BUILD_DIR/artifacts"
-          bash ci/build-bitrise.sh
+          chmod +x ci/*.sh tools/*.sh ios/scripts/*.sh 2>/dev/null; bash ci/build-bitrise.sh
           cp "$HOME/Desktop/Henge.ipa" "$CM_BUILD_DIR/artifacts/Henge.ipa" || true
           ls -lh "$CM_BUILD_DIR/artifacts"
     artifacts:

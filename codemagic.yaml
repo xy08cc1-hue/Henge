@@ -10,6 +10,7 @@ workflows:
         script: |
           set -euxo pipefail
           SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          ls /Applications/Xcode-27.2.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/
           HDR="$SDK/System/Library/Frameworks/Foundation.framework/Headers/NSURLHandle.h"
           if [ ! -f "$HDR" ]; then
             echo "Stubbing $HDR"
@@ -39,6 +40,15 @@ workflows:
           done
           ls -l "$SDK/usr/include/objc" 2>/dev/null || true
           ls -l "$HDR"
+          for d in /Applications/Xcode-27.2.app/Contents/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS*.sdk; do
+            echo "Syncing stubs into $d"
+            sudo cp -R "$SDK/System/Library/Frameworks/Foundation.framework/Headers/NSURLHandle.h" "$d/System/Library/Frameworks/Foundation.framework/Headers/" 2>/dev/null || true
+            sudo cp -R "$SDK/System/Library/Frameworks/Foundation.framework/Headers/NSGeometry.h" "$d/System/Library/Frameworks/Foundation.framework/Headers/" 2>/dev/null || true
+            sudo mkdir -p "$d/System/Library/Frameworks/Security.framework/Headers" "$d/usr/include/objc"
+            sudo cp "$SDK"/System/Library/Frameworks/Security.framework/Headers/*.h "$d/System/Library/Frameworks/Security.framework/Headers/" 2>/dev/null || true
+            sudo cp "$SDK"/usr/include/objc/*.h "$d/usr/include/objc/" 2>/dev/null || true
+            ls "$d/usr/include/objc" || true
+          done
       - name: Build Henge IPA
         script: |
           set -euxo pipefail

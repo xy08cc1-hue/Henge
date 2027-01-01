@@ -58,7 +58,7 @@ jobs:
             printf '#pragma once\n#include <stdint.h>\ntypedef uint32_t uint32;\ntypedef struct { uint32_t Length; unsigned char *Data; } CSSM_DATA;\ntypedef CSSM_DATA *CSSM_DATA_PTR;\ntypedef uint32_t CSSM_CERT_TYPE;\ntypedef uint32_t CSSM_CERT_ENCODING;\ntypedef struct CSSM_X509_NAME CSSM_X509_NAME;\ntypedef void *CSSM_CL_HANDLE;\ntypedef struct CSSM_X509_ALGORITHM_IDENTIFIER CSSM_X509_ALGORITHM_IDENTIFIER;\ntypedef uint32_t CSSM_KEYUSE;\n' | sudo tee "$CSSM" >/dev/null
           X509="$SDK/System/Library/Frameworks/Security.framework/Headers/x509defs.h"
           if [ ! -f "$X509" ]; then echo "Stubbing $X509"; sudo mkdir -p "$(dirname "$X509")"; printf '#pragma once\n#include <Security/cssmtype.h>\n' | sudo tee "$X509" >/dev/null; fi
-          for h in cssmapple.h oidscert.h oidsalg.h certextensions.h SecAccess.h SecACL.h SecIdentitySearch.h SecKeychain.h SecKeychainItem.h SecKeychainSearch.h SecPolicySearch.h SecTrustSettings.h SecTrustedApplication.h Authorization.h AuthorizationDB.h AuthorizationTags.h CipherSuite.h SecureTransport.h; do
+          for h in cssmapple.h oidscert.h oidsalg.h certextensions.h SecAccess.h SecACL.h SecIdentitySearch.h SecKeychain.h SecKeychainItem.h SecKeychainSearch.h SecPolicySearch.h SecTrustSettings.h SecTrustedApplication.h Authorization.h AuthorizationDB.h AuthorizationTags.h CipherSuite.h SecureTransport.h AuthSession.h; do
             f="$SDK/System/Library/Frameworks/Security.framework/Headers/$h"
             if [ ! -f "$f" ]; then echo "Stubbing $f"; sudo mkdir -p "$(dirname "$f")"; printf '#pragma once\n' | sudo tee "$f" >/dev/null; fi
           done

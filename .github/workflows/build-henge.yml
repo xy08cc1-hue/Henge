@@ -60,6 +60,8 @@ jobs:
           if [ ! -f "$X509" ]; then echo "Stubbing $X509"; sudo mkdir -p "$(dirname "$X509")"; printf '#pragma once\n#include <Security/cssmtype.h>\n' | sudo tee "$X509" >/dev/null; fi
           CFG="$SDK/System/Library/Frameworks/Security.framework/Headers/cssmconfig.h"
           if [ ! -f "$CFG" ]; then echo "Stubbing $CFG"; sudo mkdir -p "$(dirname "$CFG")"; printf '#pragma once\n#include <Security/cssmtype.h>\n' | sudo tee "$CFG" >/dev/null; fi
+          CSSMH="$SDK/System/Library/Frameworks/Security.framework/Headers/cssm.h"
+          if [ ! -f "$CSSMH" ]; then echo "Stubbing $CSSMH"; sudo mkdir -p "$(dirname "$CSSMH")"; printf '#pragma once\n#include <Security/cssmtype.h>\n' | sudo tee "$CSSMH" >/dev/null; fi
           for h in cssmapple.h oidscert.h oidsalg.h certextensions.h SecAccess.h SecACL.h SecIdentitySearch.h SecKeychain.h SecKeychainItem.h SecKeychainSearch.h SecPolicySearch.h SecTrustSettings.h SecTrustedApplication.h Authorization.h AuthorizationDB.h AuthorizationTags.h CipherSuite.h SecureTransport.h AuthSession.h; do
             f="$SDK/System/Library/Frameworks/Security.framework/Headers/$h"
             if [ ! -f "$f" ]; then echo "Stubbing $f"; sudo mkdir -p "$(dirname "$f")"; printf '#pragma once\n' | sudo tee "$f" >/dev/null; fi

@@ -151,12 +151,189 @@ static int fail(char *err, size_t n, const char *msg) {
 /* A branch landing where no translation is (an illegal instruction, or a fault
    fetching one): say where, and which direct branches in translated code lead
    there, for a crash report cannot. */
+/* A12Z fork: emulate Armv8.4/8.5 instructions the A12Z host lacks, in the
+   SIGILL handler, using the interrupted thread's NEON state. Guest V
+   registers are host V registers (copied instructions run as they are), so
+   __ns.__v is the guest state. Returns 1 when emulated (PC advanced).
+   Covered: SDOT/UDOT (vector), FMLAL/FMLSL/FMLAL2/FMLSL2 (vector),
+   EOR3/BCAX/RAX1/XAR (SHA3), CFINV/RMIF/SETF8/SETF16 (FlagM).
+   SHA512 H/H2/SU0/SU1 also emulated (pure integer). */
+static _Atomic unsigned long emu_counts[8];
+static int emu_log_once(int slot, const char *name, uint32_t insn) {
+    unsigned long n = atomic_fetch_add(&emu_counts[slot], 1);
+    if (n == 0 || (n & 0xfffff) == 0)
+        fprintf(stderr, "hengevm: A12Z emu %s insn %08x (count %lu)\n", name, insn, n + 1);
+    return 1;
+}
+static float f16_to_f32(uint16_t h) {
+    uint32_t sign = (uint32_t)(h >> 15) << 31, exp = (h >> 10) & 0x1f, frac = h & 0x3ff, bits;
+    if (exp == 0) {
+        if (!frac) bits = sign;
+        else { int e = -1; while (!(frac & 0x400)) { frac <<= 1; e--; } frac &= 0x3ff;
+               bits = sign | (uint32_t)(127 - 15 + e) << 23 | frac << 13; }
+    } else if (exp == 31) bits = sign | 0x7f800000u | frac << 13;
+    else bits = sign | (exp + 127 - 15) << 23 | frac << 13;
+    float f; memcpy(&f, &bits, 4); return f;
+}
+static int a12z_emulate(ucontext_t *uc, uint32_t insn) {
+    unsigned __int128 *v = uc->uc_mcontext->__ns.__v;
+    int rd = insn & 31, rn = (insn >> 5) & 31, rm = (insn >> 16) & 31;
+    uint64_t lo[32], hi[32];
+    for (int i = 0; i < 32; i++) { lo[i] = (uint64_t)v[i]; hi[i] = (uint64_t)(v[i] >> 64); }
+    /* SDOT/UDOT vector: 0x4E829400 / 0x6E829400 mask 0xBFE0FC00, Q=bit30 */
+    if ((insn & 0x9fe0fc00u) == 0x0e809400u) {
+        int q = (insn >> 30) & 1, uns = (insn >> 29) & 1, lanes = q ? 4 : 2;
+        uint8_t a[16], b[16]; memcpy(a, &lo[rn], 8); memcpy(a + 8, &hi[rn], 8);
+        memcpy(b, &lo[rm], 8); memcpy(b + 8, &hi[rm], 8);
+        uint32_t out[4]; memcpy(out, &lo[rd], 8); memcpy(out + 2, &hi[rd], 8);
+        for (int l = 0; l < lanes; l++) {
+            int64_t sum = out[l];
+            for (int k = 0; k < 4; k++)
+                sum += uns ? (int64_t)a[l * 4 + k] * b[l * 4 + k]
+                           : (int64_t)(int8_t)a[l * 4 + k] * (int8_t)b[l * 4 + k];
+            out[l] = (uint32_t)sum;
+        }
+        if (!q) out[2] = out[3] = 0;
+        memcpy(&lo[rd], out, 8); memcpy(&hi[rd], out + 2, 8);
+        v[rd] = (unsigned __int128)hi[rd] << 64 | lo[rd];
+        uc->uc_mcontext->__ss.__pc += 4;
+        return emu_log_once(0, uns ? "UDOT" : "SDOT", insn);
+    }
+    /* FMLAL/FMLSL (2S) 0x0E22EC00, FMLAL2/FMLSL2 (4S) 0x4E22EC00, mask 0xBFE0FC00; bit29 = subtract */
+    if ((insn & 0x9f60dc00u) == 0x0e20cc00u && (((insn >> 29) ^ (insn >> 13)) & 1)) {
+        int upper = (insn >> 30) & 1, sub = (insn >> 23) & 1;
+        uint16_t a[8], b[8]; memcpy(a, &lo[rn], 8); memcpy(a + 4, &hi[rn], 8);
+        memcpy(b, &lo[rm], 8); memcpy(b + 4, &hi[rm], 8);
+        float out[4]; memcpy(out, &lo[rd], 8); memcpy(out + 2, &hi[rd], 8);
+        for (int l = 0; l < 2; l++) {
+            int src = upper ? l + 2 : l;
+            float prod = f16_to_f32(a[src]) * f16_to_f32(b[src]);
+            out[upper ? l + 2 : l] += sub ? -prod : prod;
+        }
+        memcpy(&lo[rd], out, 8); memcpy(&hi[rd], out + 2, 8);
+        v[rd] = (unsigned __int128)hi[rd] << 64 | lo[rd];
+        uc->uc_mcontext->__ss.__pc += 4;
+        return emu_log_once(1, sub ? "FMLSL" : "FMLAL", insn);
+    }
+    /* SHA512: SU0 (insn & 0xFFFFFC00)==0xCEC08000; H/H2/SU1 share
+       (insn & 0xFFE0F000)==0xCE608000, op=bits11:10 (0=H,1=H2,2=SU1,3=RAX1).
+       Pure-integer emulation; BoringSSL emits these unconditionally. */
+    if ((insn & 0xfffffc00u) == 0xcec08000u) { /* SHA512SU0 Vd.2D, Vn.2D */
+        uint64_t in0 = lo[rn], in1 = hi[rn];
+        #define ROR64(x, n) (((x) >> (n)) | ((x) << (64 - (n))))
+        lo[rd] = lo[rd] + (ROR64(in0, 1) ^ ROR64(in0, 8) ^ (in0 >> 7));
+        hi[rd] = hi[rd] + (ROR64(in1, 1) ^ ROR64(in1, 8) ^ (in1 >> 7));
+        v[rd] = (unsigned __int128)hi[rd] << 64 | lo[rd];
+        uc->uc_mcontext->__ss.__pc += 4;
+        return emu_log_once(7, "SHA512SU0", insn);
+    }
+    if ((insn & 0xffe0f000u) == 0xce608000u && ((insn >> 10) & 3) != 3) {
+        int op = (insn >> 10) & 3;
+        uint64_t d0 = lo[rd], d1 = hi[rd], n0 = lo[rn], n1 = hi[rn], m0 = lo[rm], m1 = hi[rm];
+        if (op == 2) { /* SHA512SU1 Vd.2D, Vn.2D, Vm.2D */
+            uint64_t s1_0 = ROR64(m0, 19) ^ ROR64(m0, 61) ^ (m0 >> 6);
+            uint64_t s1_1 = ROR64(m1, 19) ^ ROR64(m1, 61) ^ (m1 >> 6);
+            lo[rd] = d0 + s1_0 + n0;
+            hi[rd] = d1 + s1_1 + n1;
+        } else if (op == 0) { /* SHA512H: out1 first, feeds out0 */
+            uint64_t big_s1 = ROR64(d1, 14) ^ ROR64(d1, 18) ^ ROR64(d1, 41);
+            uint64_t ch = (d1 & n1) ^ (~d1 & m1);
+            uint64_t out1 = d0 + big_s1 + ch;
+            uint64_t big_s1b = ROR64(out1, 14) ^ ROR64(out1, 18) ^ ROR64(out1, 41);
+            uint64_t chb = (out1 & d1) ^ (~out1 & n1);
+            lo[rd] = m0 + big_s1b + chb;
+            hi[rd] = out1;
+        } else { /* SHA512H2 */
+            uint64_t big_s0 = ROR64(d1, 28) ^ ROR64(d1, 34) ^ ROR64(d1, 39);
+            uint64_t maj = (d1 & n1) ^ (d1 & m1) ^ (n1 & m1);
+            uint64_t out1 = big_s0 + maj;
+            uint64_t big_s0b = ROR64(out1, 28) ^ ROR64(out1, 34) ^ ROR64(out1, 39);
+            uint64_t majb = (out1 & d1) ^ (out1 & n1) ^ (d1 & n1);
+            lo[rd] = big_s0b + majb;
+            hi[rd] = out1;
+        }
+        v[rd] = (unsigned __int128)hi[rd] << 64 | lo[rd];
+        uc->uc_mcontext->__ss.__pc += 4;
+        return emu_log_once(7, op == 2 ? "SHA512SU1" : op == 0 ? "SHA512H" : "SHA512H2", insn);
+    }
+    /* SHA3: EOR3 0xCE000000, BCAX 0xCE200000, RAX1 0xCE800000, XAR 0xCEA00000 (mask 0xFFE08000-ish) */
+    if ((insn & 0xff000000u) == 0xce000000u) {
+        int ra = (insn >> 10) & 31;
+        if ((insn & 0xffe08000u) == 0xce000000u) { /* EOR3 */
+            v[rd] = v[rn] ^ v[rm] ^ v[ra];
+        } else if ((insn & 0xffe08000u) == 0xce200000u) { /* BCAX */
+            v[rd] = v[rn] ^ (v[rm] & ~v[ra]);
+        } else if ((insn & 0xffe0fc00u) == 0xce608c00u) { /* RAX1 */
+            uint64_t x = lo[rn] ^ lo[rm], y = hi[rn] ^ hi[rm];
+            lo[rd] = (x << 1) | (y >> 63); hi[rd] = (y << 1) | (x >> 63);
+            v[rd] = (unsigned __int128)hi[rd] << 64 | lo[rd];
+        } else if ((insn & 0xffc00000u) == 0xce800000u) { /* XAR, imm6 at bits 15:10 */
+            int imm = (insn >> 10) & 63;
+            uint64_t x = lo[rn] ^ lo[rm], y = hi[rn] ^ hi[rm];
+            if (imm == 0) { lo[rd] = x; hi[rd] = y; }
+            else if (imm < 64) {
+                lo[rd] = (x >> imm) | (y << (64 - imm));
+                hi[rd] = (y >> imm) | (x << (64 - imm));
+            }
+            v[rd] = (unsigned __int128)hi[rd] << 64 | lo[rd];
+        } else return 0;
+        uc->uc_mcontext->__ss.__pc += 4;
+        return emu_log_once(2, "SHA3", insn);
+    }
+    /* FlagM: CFINV 0xD500401F; RMIF 0xBA000400 mask 0xFFC00C00; SETF8 0x3A000800, SETF16 0x3A000C00 mask 0xFFFFFC00 */
+    if (insn == 0xd500401fu) {
+        uc->uc_mcontext->__ss.__cpsr ^= (1u << 29); /* invert C */
+        uc->uc_mcontext->__ss.__pc += 4;
+        return emu_log_once(3, "CFINV", insn);
+    }
+    if (insn == 0xd500405fu || insn == 0xd500403fu) { /* AXFLAG / XAFLAG */
+        uint32_t nzcv = (uint32_t)uc->uc_mcontext->__ss.__cpsr;
+        int n = (nzcv >> 31) & 1, z = (nzcv >> 30) & 1, c = (nzcv >> 29) & 1, vflag = (nzcv >> 28) & 1;
+        if (insn == 0xd500405fu) { /* AXFLAG: N=0,Z=0,C=~C,V=~V (x86 LAHF form) */
+            nzcv = (nzcv & ~(0xfu << 28)) | (uint32_t)(!c) << 29 | (uint32_t)(!vflag) << 28;
+        } else { /* XAFLAG: invert N/Z/C/V pairs back */
+            nzcv = (nzcv & ~(0xfu << 28)) | (uint32_t)(!n) << 31 | (uint32_t)(!z) << 30
+                 | (uint32_t)(!c) << 29 | (uint32_t)(!vflag) << 28;
+        }
+        uc->uc_mcontext->__ss.__cpsr = nzcv;
+        uc->uc_mcontext->__ss.__pc += 4;
+        return emu_log_once(6, insn == 0xd500405fu ? "AXFLAG" : "XAFLAG", insn);
+    }
+    if ((insn & 0xffe07c10u) == 0xba000400u) { /* RMIF Xn, #shift, #mask */
+        int shift = (insn >> 15) & 63; unsigned mask = insn & 15;
+        uint64_t val = uc->uc_mcontext->__ss.__x[rn];
+        uint32_t rotated = shift ? (uint32_t)((val >> shift) | (val << (64 - shift))) : (uint32_t)val;
+        uint32_t nzcv = (uint32_t)uc->uc_mcontext->__ss.__cpsr;
+        for (int i = 0; i < 4; i++)
+            if (mask & (1u << i)) {
+                nzcv &= ~(1u << (28 + i));
+                if (rotated & (1u << i)) nzcv |= 1u << (28 + i);
+            }
+        uc->uc_mcontext->__ss.__cpsr = nzcv;
+        uc->uc_mcontext->__ss.__pc += 4;
+        return emu_log_once(4, "RMIF", insn);
+    }
+    if ((insn & 0xffffbc1fu) == 0x3a00080du) {
+        int wide = (insn >> 14) & 1; rn = (insn >> 5) & 31;
+        uint32_t val = (uint32_t)uc->uc_mcontext->__ss.__x[rn];
+        int bits = wide ? 16 : 8;
+        uint32_t nzcv = (uint32_t)uc->uc_mcontext->__ss.__cpsr & ~(0xfu << 28);
+        if (val & (1u << (bits - 1))) nzcv |= 1u << 31;
+        if ((val & ((1u << bits) - 1)) == 0) nzcv |= 1u << 30;
+        uc->uc_mcontext->__ss.__cpsr = nzcv;
+        uc->uc_mcontext->__ss.__pc += 4;
+        return emu_log_once(5, wide ? "SETF16" : "SETF8", insn);
+    }
+    return 0;
+}
+
 static struct sigaction prior_ill, prior_bus, prior_segv;
 static void on_ill(int sig, siginfo_t *info, void *ctx) {
     ucontext_t *uc = ctx;
     uint64_t pc = uc->uc_mcontext->__ss.__pc, rx = (uint64_t)(uintptr_t)m.jit.base, size = (uint64_t)m.jit.capacity * 4;
     uint64_t used = (uint64_t)m.jit.used * 4;
     int in_rx = pc >= rx && pc < rx + size;
+    if (sig == SIGILL && in_rx && a12z_emulate(uc, *(const uint32_t *)(uintptr_t)pc)) return;
     int fetch = (uint64_t)(uintptr_t)info->si_addr == pc;
     if (sig == SIGILL || in_rx || fetch) {
         fprintf(stderr, "hengevm: signal %d in translated code: pc %llx (rx %llx size %llx used %llx, pc is rx%+lld), full flushes %llu, lr %llx, addr %p\n",

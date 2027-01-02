@@ -4,6 +4,8 @@ import Foundation
 /// request, and a signing certificate without them leaves them out.
 enum Entitlements {
     static let increasedMemory = has("com.apple.developer.kernel.increased-memory-limit")
+    /// Without this no debugger can attach, so Built-in JIT can never turn on.
+    static let getTaskAllow = has("get-task-allow")
     static let extendedAddressing = has("com.apple.developer.kernel.extended-virtual-addressing")
     /// What iOS allowed when the app opened, before the JIT region took its share.
     static let memoryLimitAtLaunch = henge_available_memory()

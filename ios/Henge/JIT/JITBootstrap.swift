@@ -65,8 +65,11 @@ enum JITBootstrap {
     /// where 1 GB and its records left a 2 GB Mac too little room in Setup, #70). A bigger cache fills and empties less
     /// often (macOS 27 filled 1 GB about once a minute) and costs more memory (its blocks' records come to about 0.75 of
     /// its size). Fixed for the launch: the region is claimed once.
-    static let defaultCodeCacheMB: Int = Entitlements.memoryLimitAtLaunch >= 5_500 << 20 ? 1536
-        : Entitlements.memoryLimitAtLaunch >= 3_500 << 20 ? 1024 : 512
+    /* A12Z fork: a 6 GB device's limit is about 4.6 GB even with the increased
+       memory entitlement, so 1 GB of code cache (plus ~0.75 GB of records)
+       beside a 3 GB guest left nothing and Henge was jetsammed during
+       install. Default to 512 MB below a 5.5 GB limit; Settings can raise it. */
+    static let defaultCodeCacheMB: Int = Entitlements.memoryLimitAtLaunch >= 5_500 << 20 ? 1536 : 512
     static let jitBytes: Int = {
         switch (UserDefaults.standard.object(forKey: codeCacheKey) as? Int) ?? defaultCodeCacheMB {
         case 1536: return 1536 << 20
@@ -171,6 +174,10 @@ enum JITBootstrap {
 
     /// Whether StikDebug's script may be the debugger: the only one that answers a brk.
     private static var stikDebugMayServiceTraps: Bool {
+        // A12Z fork: on a non-TXM device the self route needs no trap
+        // servicer at all, and StikDebug merely being installed must not
+        // divert prewarm into the brk path (which failed: not servicing).
+        if !deviceEnforcesTXM { return false }
         let method = UserDefaults.standard.string(forKey: "henge.jitMethod") ?? JITMethod.automatic.rawValue
         return method == JITMethod.stikDebug.rawValue || (method == JITMethod.automatic.rawValue && isStikDebugInstalled)
     }
@@ -347,13 +354,11 @@ enum JITBootstrap {
     nonisolated(unsafe) static var debuggedAtLaunch = false
     static func noteLaunchState() { debuggedAtLaunch = (csStatus() ?? 0) & CS_DEBUGGED != 0 }
 
-    /// Whether this iOS lets a process that is marked as debugged make executable memory for itself, as opposed to needing a
-    /// debugger to hand it out: true before iOS 26, which is when the Trusted Execution Monitor arrived. It is what makes
-    /// TrollStore and jailbreaks enough, without StikDebug.
-    static var canGrantOwnJIT: Bool {
-        if #available(iOS 26, *) { return false }
-        return true
-    }
+    /// Whether this device lets a process that is marked as debugged make executable memory for itself, as opposed to
+    /// needing a debugger to hand it out. Upstream keyed this on iOS 26 (when TXM arrived), but TXM is per-device:
+    /// iPad8,11/iPad8,12 (A12X/A12Z iPad Pro) do not enforce it even on iOS 27, so key on TXM, not the OS version.
+    /// On such a device one brief debugger attach (CS_DEBUGGED then stays set) is enough; no trap servicer needed.
+    static var canGrantOwnJIT: Bool { !deviceEnforcesTXM }
 
     /// henge-jit.js as standard base64, which Built-in StikJIT's custom script takes.
     static var scriptBase64: String? {

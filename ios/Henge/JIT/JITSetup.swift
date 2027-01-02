@@ -87,7 +87,8 @@ final class JITCoordinator: ObservableObject {
     @Published private(set) var connectionProblem: JITConnectionProblem?
     /// What to tell the user, and which buttons to offer, for the last connection problem.
     @Published private(set) var advice: JITAdvice?
-    @Published private(set) var busy = false
+    @Published private(set) var busy = false { didSet { busySince = busy ? Date() : nil } }
+    private var busySince: Date?
     @Published private(set) var status: String?
     @Published private(set) var error: String?
     @Published private(set) var txmPresent: Bool?
@@ -203,9 +204,28 @@ final class JITCoordinator: ObservableObject {
         // Turn On JIT while JIT is already being turned on (at launch, by itself) started a second helper, which attached
         // once the first let go and then stayed: with a debugger on, every trap stops Henge until it answers, and the
         // phone ran process spawns 2x and a shell loop 1.5x slower (2026-11-09).
+        if busy, let since = busySince, Date().timeIntervalSince(since) > 150 {
+            log("Turn On JIT: busy for over 150s; treating it as stuck and resetting")
+            busy = false
+        }
         guard !busy else {
+            // Never silent: a stuck busy flag once made Turn On JIT look dead.
             log("Turn On JIT: JIT is being turned on already; nothing more to do")
+            status = "Turning JIT on… (if this stays, close Henge and open it again)"
             return
+        }
+        // A12Z fork: on a non-TXM device, once any debugger has attached this
+        // launch (CS_DEBUGGED stays set) Henge can claim the region itself;
+        // no helper round-trip, no trap servicer, no 90-second wait.
+        if JITBootstrap.canGrantOwnJIT && JITBootstrap.debuggedFlag {
+            log("non-TXM device already marked debugged: claiming the JIT region directly")
+            if JITBootstrap.prewarm() || JITBootstrap.ready {
+                status = "JIT is on."
+                error = nil
+                attachGeneration += 1
+                return
+            }
+            log("direct claim failed; falling back to the helper")
         }
         error = nil
         connectionProblem = nil
@@ -353,6 +373,15 @@ final class JITCoordinator: ObservableObject {
     }
 
     func enableBuiltIn(attempt: Int = 1) {
+        guard Entitlements.getTaskAllow else {
+            error = "This install was signed without get-task-allow, so no debugger can attach. "
+                  + "Re-sign Henge with a personal development certificate (keep app extensions, "
+                  + "increased memory limit on) and install it again."
+            log("built-in JIT blocked: get-task-allow missing from this signing")
+            showSetup = true
+            return
+        }
+        log("loopback tunnel (10.7.0.0/16 utun): \(LocalDevVPN.isConnected ? "up" : "NOT up")")
         guard let pairing = builtInPairing() else { return }
         guard let script = JITBootstrap.scriptBase64 else {
             error = "Henge's JIT script is missing from this installation. Reinstall Henge."
@@ -386,15 +415,19 @@ final class JITCoordinator: ObservableObject {
             }
         }
 
+        // Watchdog from the start, not only once the helper reports started:
+        // if the extension never launches, busy used to stick forever and
+        // Turn On JIT went silent. 120 s covers port discovery + attach.
+        readiness = Self.waitForDebugger(timeout: 120) { attached in
+            finish(attached ? nil : "The helper did not attach within 2 minutes. "
+                                  + "Check the loopback VPN is connected, then tap Turn On JIT again. "
+                                  + "If it repeats, close Henge completely and reopen it.")
+        }
         RemotePairingPortDiscovery.resolve { port in
             HengeBuiltInJIT.send(
                 .enable(targetPID: getpid(), pairingData: pairing, scriptBase64: script, rsdPort: port),
                 started: { [weak self] in
                     if attempt == 1 { self?.status = "Waiting for the helper to attach…" }
-                    readiness = Self.waitForDebugger { attached in
-                        finish(attached ? nil : "The helper did not attach within 90 seconds. "
-                                              + "Check that LocalDevVPN is connected, then try again.")
-                    }
                 },
                 completion: { [weak self] result in
                     // The helper replies once Henge detaches, or when attaching failed.

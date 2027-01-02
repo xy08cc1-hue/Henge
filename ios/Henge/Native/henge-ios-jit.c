@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/sysctl.h>
 #include <sys/time.h>
 #include <mach/task.h>
 #include <mach/task_info.h>
@@ -377,8 +378,17 @@ static HengeDualMapping henge_self_dual_mapping(size_t bytes)
 {
     HengeDualMapping none = { NULL, NULL, 0 };
     if (__builtin_available(iOS 26.0, *)) {
-        HENGE_LOG("self: iOS 26 enforces TXM; only a debugger can grant executable memory here");
-        return none;
+        /* A12Z fork: TXM is per-device, not per-OS. iPad8,11/iPad8,12 (A12X/A12Z
+           iPad Pro) do not enforce TXM on iOS 26/27, so the self route stays
+           open there; every other iOS 26+ device needs a debugger. */
+        char machine[64] = {0};
+        size_t machine_len = sizeof machine;
+        if (sysctlbyname("hw.machine", machine, &machine_len, NULL, 0) != 0 ||
+            (strcmp(machine, "iPad8,11") != 0 && strcmp(machine, "iPad8,12") != 0)) {
+            HENGE_LOG("self: iOS 26 enforces TXM on %s; only a debugger can grant executable memory here", machine);
+            return none;
+        }
+        HENGE_LOG("self: %s does not enforce TXM; trying the self route on iOS 26+", machine);
     }
     size_t size = (bytes + 0x3fff) & ~(size_t)0x3fff;
     /* No debugger will take the reserved block on this route, and it would keep this mapping out of the low window. */

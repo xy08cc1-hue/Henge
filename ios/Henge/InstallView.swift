@@ -132,9 +132,14 @@ struct InstallView: View {
             .padding(.top, 10)
         if !jitReady && !Device.chipTooOld {
             // Before any Mac exists, this is the only place to ask for JIT (#23).
-            Button("Turn On JIT") { jit.enable() }
-                .buttonStyle(DeskButtonStyle())
+            Button(jit.busy ? "Turning JIT on…" : "Turn On JIT") { jit.enable() }
+                .buttonStyle(DeskButtonStyle(enabled: !jit.busy))
+                .disabled(jit.busy)
                 .padding(.top, 12)
+            if let note = jit.error ?? jit.status {
+                Text(note).font(.system(size: 13)).foregroundStyle(Desk.dim)
+                    .multilineTextAlignment(.center).padding(.top, 8)
+            }
         }
     }
 
